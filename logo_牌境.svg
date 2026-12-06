@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="_圖層_1" data-name="圖層_1" xmlns="http://www.w3.org/2000/svg" version="1.1" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 629 629">
+  <!-- Generator: Adobe Illustrator 30.8.2, SVG Export Plug-In . SVG Version: 2.1.4 Build 7)  -->
+  <defs>
+    <style>
+      .st0 {
+        fill: none;
+      }
+
+      .st1 {
+        clip-path: url(#clippath-1);
+      }
+
+      .st2 {
+        fill: url(#_未命名漸層_331);
+      }
+
+      .st3 {
+        clip-path: url(#clippath);
+      }
+    </style>
+    <clipPath id="clippath">
+      <path class="st0" d="M481.92,15c8.27,0,15,6.73,15,15v569c0,8.27-6.73,15-15,15H147.08c-8.27,0-15-6.73-15-15V30c0-8.27,6.73-15,15-15h334.83ZM481.92,0H147.08c-16.57,0-30,13.43-30,30v569c0,16.57,13.43,30,30,30h334.83c16.57,0,30-13.43,30-30V30c0-16.57-13.43-30-30-30h0Z"/>
+    </clipPath>
+    <linearGradient id="_未命名漸層_331" data-name="未命名漸層 331" x1="136.84" y1="559.02" x2="530.57" y2="17.1" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a6d7f0"/>
+      <stop offset="1" stop-color="#f7cbdf"/>
+    </linearGradient>
+    <clipPath id="clippath-1">
+      <polygon class="st0" points="314.5 162.48 352.24 278.61 474.35 278.61 375.56 350.39 413.29 466.52 314.5 394.75 215.71 466.52 253.44 350.39 154.65 278.61 276.76 278.61 314.5 162.48"/>
+    </clipPath>
+  </defs>
+  <g class="st3">
+    <rect class="st2" x="87.54" width="453.91" height="629"/>
+  </g>
+  <g class="st1">
+    <rect class="st2" x="87.54" width="453.91" height="629"/>
+  </g>
+</svg>
