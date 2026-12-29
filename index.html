@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>紫晶設計資料庫</title>
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./style.css?v=20261229-2" />
 </head>
 <body>
   <!-- 頂部導覽列 -->
@@ -31,9 +31,10 @@
     <h1>紫晶設計資料庫</h1>
     <div id="loginError" class="alert error hidden" role="alert"></div>
     <p class="login-note">請使用公司授權的 Google 帳號登入。</p>
-    <form id="loginForm" class="login-form">
-      <button id="btnLogin" type="submit" class="google-login-btn" disabled>使用 Google 帳號登入</button>
-    </form>
+    <p id="loginConnection" class="login-connection" role="status" aria-live="polite">正在載入 Firebase 登入服務…</p>
+    <div class="login-form">
+      <button id="btnLogin" type="button" class="google-login-btn" disabled>使用 Google 帳號登入</button>
+    </div>
   </section>
 
   <!-- 主應用程式 -->
@@ -52,6 +53,7 @@
 
     <!-- 右側主內容區 -->
     <section class="main-card">
+      <div id="cloudStatus" class="cloud-status hidden" role="status" aria-live="polite"></div>
       <!-- 0. 分類議題列表模式 -->
       <div id="categoryMode" class="hidden">
         <div class="category-overview-header">
@@ -278,6 +280,24 @@
     </section>
   </main>
 
+  <dialog id="siteDialog" class="site-dialog" aria-labelledby="siteDialogTitle" aria-describedby="siteDialogMessage">
+    <h2 id="siteDialogTitle"></h2>
+    <p id="siteDialogMessage"></p>
+    <form method="dialog" class="site-dialog-actions">
+      <button type="submit" value="cancel" id="siteDialogCancel" autofocus>取消</button>
+      <button type="submit" value="confirm" id="siteDialogConfirm" class="primary">確認</button>
+    </form>
+  </dialog>
+
+  <!-- If the SDK fails to load, report the failure instead of offering simulated sign-in. -->
+  <script>
+    window.addEventListener("load", () => {
+      if (document.getElementById("loginConnection").dataset.initialized !== "true") {
+        document.getElementById("loginConnection").textContent = "無法載入 Firebase 登入服務。請確認網路、瀏覽器設定後重新整理。";
+      }
+    });
+  </script>
+
   <!-- Firebase SDK (ES Module) -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
@@ -365,7 +385,8 @@
       btnToggleTheme: document.getElementById("btnToggleTheme"),
       loginScreen: document.getElementById("loginScreen"),
       loginError: document.getElementById("loginError"),
-      loginForm: document.getElementById("loginForm"),
+      loginConnection: document.getElementById("loginConnection"),
+      cloudStatus: document.getElementById("cloudStatus"),
       appLayout: document.getElementById("appLayout"),
       loggedInNav: document.getElementById("loggedInNav"),
       roleBadge: document.getElementById("roleBadge"),
@@ -460,6 +481,49 @@
 
     function hideLoginError() {
       el.loginError.classList.add("hidden");
+    }
+
+    const siteDialog = document.getElementById("siteDialog");
+    let activeDialog = null;
+    function confirmInSite(title, message, confirmLabel = "確認", destructive = false) {
+      if (activeDialog || siteDialog.open) return Promise.resolve(false);
+      const epoch = sessionEpoch;
+      const previousFocus = document.activeElement;
+      document.getElementById("siteDialogTitle").textContent = title;
+      document.getElementById("siteDialogMessage").textContent = message;
+      const confirmButton = document.getElementById("siteDialogConfirm");
+      confirmButton.textContent = confirmLabel;
+      confirmButton.className = destructive ? "site-dialog-danger" : "primary";
+      siteDialog.returnValue = "cancel";
+      return new Promise(resolve => {
+        activeDialog = resolve;
+        const finish = () => {
+          activeDialog = null;
+          if (previousFocus?.isConnected) previousFocus.focus();
+          resolve(siteDialog.returnValue === "confirm" && epoch === sessionEpoch);
+        };
+        siteDialog.addEventListener("close", finish, {once: true});
+        try {
+          siteDialog.showModal();
+          document.getElementById("siteDialogCancel").focus();
+        } catch {
+          siteDialog.removeEventListener("close", finish);
+          activeDialog = null;
+          resolve(false);
+        }
+      });
+    }
+
+    function showCloudStatus(message = "", kind = "info") {
+      el.cloudStatus.textContent = message;
+      el.cloudStatus.className = "cloud-status " + kind + (message ? "" : " hidden");
+    }
+
+    function confirmedServerDocument(snapshot) {
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+        throw new Error("未取得 Firestore 伺服器確認，請重新整理後核對資料。");
+      }
+      return snapshot;
     }
 
     function showCategoryWarning(msg) {
@@ -576,8 +640,9 @@
     }
 
     function cloudError(err) {
-      if (err?.code === "permission-denied") return "Firestore 拒絕存取，請確認登入帳號及安全性規則。";
-      if (err?.code === "unavailable") return "Firestore 暫時無法連線，未改用本機儲存。";
+      if (err?.code === "permission-denied") return "Firestore 拒絕存取（permission-denied）。請確認登入帳號、角色及已發布的安全性規則。";
+      if (err?.code === "unavailable") return "Firestore 暫時無法連線（unavailable），未改用本機儲存。";
+      if (err?.code === "not-found") return "Firestore 找不到資料（not-found）。請確認專案及資料庫已建立。";
       return err?.message || "操作失敗，請稍後再試。";
     }
 
@@ -637,9 +702,22 @@
     async function persistCategories(nextCategories) {
       const session = requireSession(true);
       const cleanList = validateCategories(nextCategories);
-      await setDoc(doc(db, "app_settings", "categories"), { items: cleanList, updatedAt: serverTimestamp() });
+      const ref = doc(db, "app_settings", "categories");
+      showCloudStatus("正在儲存分類到 Firestore…");
+      await setDoc(ref, { items: cleanList, updatedAt: serverTimestamp() });
       assertSession(session, true);
-      state.categories = cleanList;
+      let confirmed;
+      try {
+        confirmed = confirmedServerDocument(await getDocFromServer(ref));
+        assertSession(session, true);
+        if (!confirmed.exists() || JSON.stringify(confirmed.data().items) !== JSON.stringify(cleanList)) {
+          throw new Error("分類讀回不一致。");
+        }
+      } catch (err) {
+        throw new Error("Firestore 已回覆寫入完成，但無法核對分類，請重新整理後確認。 " + cloudError(err));
+      }
+      state.categories = confirmed.data().items;
+      showCloudStatus("分類已儲存至 Firestore 並完成伺服器確認。", "success");
     }
 
     async function addCategory(rawName) {
@@ -650,8 +728,8 @@
       if (name === "ALL" || state.categories.some(c => c.toLowerCase() === name.toLowerCase())) {
         showCategoryWarning(`分類「${name}」已存在或屬系統保留名稱。`); return;
       }
-      try { await persistCategories([...state.categories, name]); renderAll(); }
-      catch (err) { showCategoryWarning(cloudError(err)); }
+      try { await persistCategories([...state.categories, name]); renderAll(); return true; }
+      catch (err) { showCategoryWarning(cloudError(err)); showCloudStatus(cloudError(err), "error"); return false; }
     }
 
     async function renameCategory(oldName, rawNewName) {
@@ -675,8 +753,12 @@
         assertSession(session, true);
         if (state.selectedCategory === oldName) state.selectedCategory = newName;
         await loadAllData();
+        if (!state.categories.includes(newName) || state.categories.includes(oldName)) {
+          throw new Error("分類重新命名後的資料與預期不符，請重新整理核對。");
+        }
+        showCloudStatus("分類已重新命名，並讀回 Firestore 資料。", "success");
         renderAll();
-      } catch (err) { showCategoryWarning(cloudError(err)); }
+      } catch (err) { showCategoryWarning(cloudError(err)); showCloudStatus(cloudError(err), "error"); }
     }
 
     async function deleteCategory(catName) {
@@ -689,41 +771,72 @@
         await persistCategories(state.categories.filter(c => c !== catName));
         if (state.selectedCategory === catName) state.selectedCategory = "ALL";
         renderAll();
-      } catch (err) { showCategoryWarning(cloudError(err)); }
+      } catch (err) { showCategoryWarning(cloudError(err)); showCloudStatus(cloudError(err), "error"); }
     }
 
     async function saveArticleToStore(articleData, existingId = null, oldTitle = "") {
-      if (!isEditor()) return;
+      if (!isEditor()) return false;
+      let acknowledged = false;
+      let slugId = existingId;
+      let session;
       try {
-        const session = requireSession(true);
-        const slugId = existingId || articleData.title.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^\w\u4e00-\u9fa5-]/g, "") + "-" + Date.now().toString().slice(-4);
+        session = requireSession(true);
+        // Firestore generates a unique ID for new documents; avoid title/time collisions.
+        const articleRef = existingId ? doc(db, "articles", existingId) : doc(collection(db, "articles"));
+        slugId = articleRef.id;
         const todayStr = new Date().toISOString().slice(0, 10);
         const batch = writeBatch(db);
-        batch.set(doc(db, "articles", slugId), articleWriteRecord(articleData, session.account, todayStr));
+        batch.set(articleRef, articleWriteRecord(articleData, session.account, todayStr));
         const affected = state.articles.filter(a => a.id !== slugId && typeof a.content === "string" && a.content.includes("[["))
           .map(item => ({item, content:rewriteWikiLinksInContent(item.content, oldTitle, articleData.title)}))
           .filter(x => x.content !== x.item.content);
         if (affected.length > 449) throw new Error("受影響連結過多，無法一次安全更新。");
         for (const {item, content} of affected) batch.set(doc(db, "articles", item.id), articleWriteRecord({...item, content}, session.account, todayStr));
+        showCloudStatus("正在儲存條目到 Firestore，等待伺服器確認…");
         await batch.commit();
+        acknowledged = true;
         assertSession(session, true);
+        // Keep the ID if the write succeeds but refresh fails; retry will not create a duplicate.
+        state.editingArticleId = slugId;
+        state.originalEditingTitle = articleData.title;
+        const stored = confirmedServerDocument(await getDocFromServer(articleRef));
+        assertSession(session, true);
+        const data = stored.data();
+        if (!stored.exists() || data.title !== articleData.title || data.category !== articleData.category ||
+            data.content !== articleData.content || JSON.stringify(data.tags) !== JSON.stringify(articleData.tags) ||
+            data.updatedBy !== session.account || !(data.serverUpdatedAt instanceof Timestamp)) {
+          throw new Error("伺服器讀回的條目與剛才儲存的內容不一致。");
+        }
         await loadAllData();
+        assertSession(session, true);
         state.selectedArticleId = slugId;
         state.currentPage = "view";
         renderAll();
-      } catch (err) { alert(cloudError(err)); }
+        showCloudStatus("條目已儲存至 Firestore，已由伺服器讀回確認。", "success");
+        return true;
+      } catch (err) {
+        if (session && session.epoch !== sessionEpoch) return false;
+        showCloudStatus((acknowledged ? "Firestore 已回覆寫入完成，但未能完成畫面同步；請核對或重新整理。 " : "尚未確認儲存成功，編輯內容保留於表單。 ") + cloudError(err), "error");
+        return false;
+      }
     }
 
     async function deleteArticleFromStore(articleId) {
       try {
         const session = requireSession(true);
-        await deleteDoc(doc(db, "articles", articleId));
+        const ref = doc(db, "articles", articleId);
+        showCloudStatus("正在刪除條目…");
+        await deleteDoc(ref);
         assertSession(session, true);
+        const stored = confirmedServerDocument(await getDocFromServer(ref));
+        assertSession(session, true);
+        if (stored.exists()) throw new Error("伺服器仍有該條目，請重新整理後核對。");
         await loadAllData();
         state.selectedArticleId = state.articles[0]?.id || null;
         state.currentPage = "category";
         renderAll();
-      } catch (err) { alert(cloudError(err)); }
+        showCloudStatus("條目已刪除，已由 Firestore 確認。", "success");
+      } catch (err) { showCloudStatus(cloudError(err), "error"); }
     }
 
     // =========================================================================
@@ -781,6 +894,8 @@
 
     function clearSession() {
       sessionEpoch++;
+      if (siteDialog.open) siteDialog.close("cancel");
+      showCloudStatus();
       if (stopRoleWatch) { stopRoleWatch(); stopRoleWatch = null; }
       state.userUid = null;
       state.userEmail = null;
@@ -813,6 +928,9 @@
       loginPending = pending;
       el.btnLogin.disabled = pending || !auth || !db;
       el.btnLogin.textContent = pending ? "正在驗證 Google 帳號…" : "使用 Google 帳號登入";
+      el.loginConnection.dataset.initialized = "true";
+      el.loginConnection.textContent = pending ? "正在等待 Google 或 Firestore 驗證…" :
+        auth && db ? "Google 登入 · Firestore 雲端版" : "Firebase 初始化失敗";
     }
 
     function authError(err) {
@@ -882,6 +1000,7 @@
         el.btnEditArticle.classList.toggle("hidden", !isEditor());
         el.btnDeleteArticle.classList.toggle("hidden", !isEditor());
         renderAll();
+        showCloudStatus("已連線 Firestore（" + FIREBASE_CONFIG.projectId + "），資料已由伺服器讀取。", "success");
         stopRoleWatch = onSnapshot(doc(db, "user_roles", email), {includeMetadataChanges:true}, snap => {
           if (epoch !== sessionEpoch || snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
           const fresh = readRoleRecord(snap, email);
@@ -1191,7 +1310,7 @@
         delBtn.textContent = "刪除";
         delBtn.disabled = state.categories.length <= 1;
         delBtn.addEventListener("click", async () => {
-          if (confirm(`確定要刪除分類「${cat}」嗎？`)) {
+          if (await confirmInSite("刪除分類", `確定要刪除分類「${cat}」嗎？此操作無法復原。`, "刪除分類", true)) {
             await deleteCategory(cat);
           }
         });
@@ -1243,7 +1362,11 @@
         delBtn.className = "danger";
         delBtn.textContent = "移除";
         delBtn.disabled = !isOwner() || isLastEditor || entry.account === OWNER_EMAIL;
-        delBtn.addEventListener("click", () => removeUserRole(entry.account));
+        delBtn.addEventListener("click", async () => {
+          if (await confirmInSite("移除人員權限", `確定要移除「${entry.account}」的網站權限嗎？`, "移除權限", true)) {
+            await removeUserRole(entry.account);
+          }
+        });
 
         const roleText = entry.role === "editor"
           ? (entry.isCreator ? "網站建立者 (Editor)" : "Editor")
@@ -1698,10 +1821,10 @@
       const review = backupReview;
       try {
         assertBackupSession(review.session);
-        if (!confirm(review.mode === "replace"
+        if (!await confirmInSite("確認資料還原", review.mode === "replace"
           ? "完整還原會覆蓋備份中的資料並移除備份未包含的現有條目與分類。確定執行？"
-          : "確定合併匯入？重複條目不會覆蓋。")) return;
-        if (review.roles && !confirm("你已選擇同時還原人員權限。確定變更人員權限？")) return;
+          : "確定合併匯入？重複條目不會覆蓋。", "確認還原", review.mode === "replace")) return;
+        if (review.roles && !await confirmInSite("確認人員權限還原", "你已選擇同時還原人員權限。確定變更人員權限？", "變更權限", true)) return;
         setBackupBusy(true);
         backupStatus("正在確認資料沒有異動並執行匯入…");
         const fresh = await readBackupSnapshot(review.session);
@@ -1733,7 +1856,7 @@
     // =========================================================================
     // 11. 事件監聽
     // =========================================================================
-    el.loginForm.addEventListener("submit", handleGoogleLogin);
+    el.btnLogin.addEventListener("click", handleGoogleLogin);
     el.btnLogout.addEventListener("click", handleGoogleLogout);
     if (auth && db) {
       setLoginPending(true);
@@ -1774,8 +1897,10 @@
 
     el.btnDeleteArticle.addEventListener("click", async () => {
       if (!isEditor() || !state.selectedArticleId) return;
-      if (confirm("確定要刪除此條目嗎？")) {
-        await deleteArticleFromStore(state.selectedArticleId);
+      const articleId = state.selectedArticleId;
+      const article = state.articles.find(item => item.id === articleId);
+      if (article && await confirmInSite("刪除條目", `確定要刪除「${article.title}」嗎？此操作無法復原。`, "刪除條目", true)) {
+        await deleteArticleFromStore(articleId);
       }
     });
 
@@ -1789,19 +1914,36 @@
       const title = el.inputTitle.value.trim();
       const content = el.inputContent.value.trim();
       if (!title || !content) {
-        alert("請填寫標題與內容。");
+        showCloudStatus("請填寫標題與內容。", "error");
         return;
       }
-      await saveArticleToStore(
-        {
-          title,
-          category: el.inputCategory.value,
-          tags: normalizeTags(el.inputTags.value),
-          content
-        },
-        state.editingArticleId,
-        state.originalEditingTitle
-      );
+      if (el.btnSaveArticle.disabled) return;
+      el.btnSaveArticle.disabled = true;
+      el.btnSaveArticle.textContent = "儲存中…";
+      el.btnCancelEdit.disabled = true;
+      const savingEpoch = sessionEpoch;
+      const pendingNotice = setTimeout(() => {
+        if (savingEpoch === sessionEpoch && el.btnSaveArticle.disabled) {
+          showCloudStatus("仍在等待 Firestore 回覆，尚未確認儲存完成。請檢查網路，不要重複送出。");
+        }
+      }, 15000);
+      try {
+        await saveArticleToStore(
+          {
+            title,
+            category: el.inputCategory.value,
+            tags: normalizeTags(el.inputTags.value),
+            content
+          },
+          state.editingArticleId,
+          state.originalEditingTitle
+        );
+      } finally {
+        clearTimeout(pendingNotice);
+        el.btnSaveArticle.disabled = false;
+        el.btnSaveArticle.textContent = "儲存條目";
+        el.btnCancelEdit.disabled = false;
+      }
     });
 
     el.btnSettingsView.addEventListener("click", () => {
@@ -1813,8 +1955,15 @@
 
     el.addCategoryForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      await addCategory(el.newCategoryName.value);
-      el.newCategoryName.value = "";
+      const input = el.newCategoryName.value;
+      const submit = el.addCategoryForm.querySelector('button[type="submit"]');
+      if (submit.disabled) return;
+      submit.disabled = true;
+      try {
+        if (await addCategory(input) && el.newCategoryName.value === input) el.newCategoryName.value = "";
+      } finally {
+        submit.disabled = false;
+      }
     });
 
     el.addUserForm.addEventListener("submit", async (e) => {
